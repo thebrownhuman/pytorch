@@ -6082,6 +6082,48 @@ class DunderDictVariableTests(torch._dynamo.test_case.TestCase):
         fn(f, x)
         self.assertEqual(cnts.frame_count, 1)
 
+    def test_dunder_dict_of_object_created_in_frame(self):
+        # https://github.com/pytorch/pytorch/issues/209557
+        # Returning vars(obj) / obj.__dict__ for an object created inside the
+        # compiled frame used to give {}: the owner was pruned as dead, so its
+        # attribute stores were never replayed.
+        class Box:
+            def __init__(self, value):
+                self.value = value
+
+        def via_vars(x):
+            return vars(Box(3))
+
+        def via_dunder(x):
+            return Box(x + 1).__dict__
+
+        def attr_after_dict(x):
+            b = Box(3)
+            d = vars(b)
+            b.later = 4
+            return d
+
+        def with_graph_break(x):
+            b = Box(3)
+            d = vars(b)
+            torch._dynamo.graph_break()
+            b.w = 2
+            return d
+
+        x = torch.ones(2)
+        self.assertEqual(torch.compile(via_vars, backend="eager")(x), {"value": 3})
+        self.assertEqual(
+            torch.compile(via_dunder, backend="eager")(x), {"value": x + 1}
+        )
+        self.assertEqual(
+            torch.compile(attr_after_dict, backend="eager")(x),
+            {"value": 3, "later": 4},
+        )
+        self.assertEqual(
+            torch.compile(with_graph_break, backend="eager")(x),
+            {"value": 3, "w": 2},
+        )
+
 
 instantiate_parametrized_tests(DictGuardTests)
 

@@ -2383,6 +2383,25 @@ class DunderDictVariable(ConstDictVariable):
     ) -> None:
         super().__init__({}, **kwargs)
         self.items = SideEffectsProxyDict(vt, tx)
+        # A plain field, so VariableTracker.visit reaches the owner: the
+        # proxy above is not walked, and without this an owner created in
+        # the frame looks dead and its attribute stores are pruned.
+        self.owner = vt
+
+    def reconstruct(self, codegen: "PyCodegen") -> None:
+        owner = self.owner
+        if (
+            self.source is None
+            and isinstance(owner.mutation_type, AttributeMutationNew)
+            and owner.source is not None
+        ):
+            # The owner was created in the frame and saved to a temp. Return
+            # its real __dict__, which the replayed attribute stores fill,
+            # instead of a copy built from the items known at this point.
+            codegen(owner)
+            codegen.append_output(codegen.create_load_attr("__dict__"))
+            return
+        super().reconstruct(codegen)
 
     def setitem(self, name: str, value: VariableTracker) -> None:
         self.items[name] = value
