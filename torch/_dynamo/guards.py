@@ -3785,6 +3785,9 @@ class GuardsState:
     output_graph: OutputGraphGuardsState
     shape_code_parts: ShapeCodeParts | None
     local_state: Any | None = None
+    # The guards were saved with caching_precompile=True, so its guard filter
+    # already ran on them and does not need to run again on load.
+    caching_precompile_filtered: bool = False
 
 
 class GuardsStatePickler(FunctionPicklerBase):
@@ -5035,6 +5038,7 @@ class CheckFunctionManager:
         save_guards: bool = False,
         strict_error: bool = False,
         guard_build_local_state: Any | None = None,
+        caching_precompile_filtered: bool = False,
     ) -> None:
         guards = output_graph.guards if output_graph else None
         self._weakrefs: dict[int, ReferenceType[object]] = {}
@@ -5066,7 +5070,10 @@ class CheckFunctionManager:
             log.warning("guard_nn_modules is turned off using justknobs killswitch")
 
         # TODO Be more explicit about the behavior for the users.
-        if torch._dynamo.config.caching_precompile:
+        # Guards loaded from a package saved with caching_precompile=True were
+        # filtered before they were saved; filtering them again would only cost
+        # an extra build_guards pass.
+        if torch._dynamo.config.caching_precompile and not caching_precompile_filtered:
             _guard_filter_fn = guard_filter_fn or (lambda gs: [True for g in gs])
 
             def guard_filter_fn(guards: Sequence[GuardFilterEntry]) -> Sequence[bool]:
@@ -5426,6 +5433,7 @@ class CheckFunctionManager:
             output_graph=output_graph_guards_state,
             shape_code_parts=self.shape_code_parts,
             local_state=self.guard_manager.root.get_local_state(),
+            caching_precompile_filtered=torch._dynamo.config.caching_precompile,
         )
 
         return pickle_guards_state(guards_state, builder)
