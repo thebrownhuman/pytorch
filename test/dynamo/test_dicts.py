@@ -242,6 +242,32 @@ class DictTests(torch._dynamo.test_case.TestCase):
         flag = torch.tensor(False)
         self.assertEqual(torch.compile(fn, backend="eager")(flag), fn(flag))
 
+    @parametrize("thetype", [dict, OrderedDict])
+    def test_popitem_input_dict_guards_key_order(self, thetype):
+        # https://github.com/pytorch/pytorch/issues/209575
+        # popitem() removes the last key, so a cached graph must not be reused
+        # for an input dict with other keys or another key order.
+        def fn(x, d):
+            d.popitem()
+            return x * 2
+
+        cnt = torch._dynamo.testing.CompileCounter()
+        opt_fn = torch.compile(fn, backend=cnt)
+        x = torch.ones(1)
+
+        d_ref, d = thetype(a=1, b=2), thetype(a=1, b=2)
+        for _ in range(2):
+            fn(x, d_ref)
+            opt_fn(x, d)
+            self.assertEqual(list(d.items()), list(d_ref.items()))
+        self.assertEqual(len(d), 0)
+
+        d_ref, d = thetype(b=2, a=1), thetype(b=2, a=1)
+        fn(x, d_ref)
+        opt_fn(x, d)
+        self.assertEqual(list(d.items()), list(d_ref.items()))
+        self.assertEqual(cnt.frame_count, 3)
+
     @parametrize("size", [4, 2])
     def test_popitem_symbool_last_flag_specializes(self, size):
         # A SymBool `last` is guarded and specialized instead of graph breaking.

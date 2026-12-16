@@ -146,6 +146,16 @@ def _guard_nan_key(key: VariableTracker, *, site_orig: str | None = None) -> Non
         )
 
 
+def _popitem_recompile_hint(d: "ConstDictVariable") -> str:
+    name = strip_local_scope(d.source.name) if d.source else "dict"
+    return (
+        f"`{name}.popitem()` removed the entry at one end of the dictionary "
+        "during tracing, and the replayed mutation removes that same key. A "
+        "different key set or order picks a different entry. If possible, "
+        f'remove the entry by key instead, such as `{name}.pop("a")`.'
+    )
+
+
 def _resolve_last_flag(tx: "InstructionTranslatorBase", flag: VariableTracker) -> bool:
     # CPython resolves `last` with PyObject_IsTrue; generic_is_true mirrors that
     # (constants, nb_bool, __len__, truthy). A SymBool flag is guarded and
@@ -1024,6 +1034,9 @@ class ConstDictVariable(VariableTracker):  # noqa: RVT001
                     "popitem(): dictionary is empty",
                 ],
             )
+        # popitem() removes whichever key is last, so the traced result and
+        # the replayed mutation are only valid for this key order.
+        self.install_dict_order_guard(tx, recompile_hint=_popitem_recompile_hint(self))
         k, v = self.items.popitem()
         self.should_reconstruct_all = True
         tx.output.side_effects.mutation(self)
@@ -1525,6 +1538,7 @@ class OrderedDictVariable(ConstDictVariable):  # noqa: RVT001
         if "last" in kwargs:
             last = _resolve_last_flag(tx, kwargs["last"])
 
+        self.install_dict_order_guard(tx, recompile_hint=_popitem_recompile_hint(self))
         k, v = self.items.popitem(last=last)
         self.should_reconstruct_all = True
         tx.output.side_effects.mutation(self)
