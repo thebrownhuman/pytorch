@@ -83,6 +83,7 @@ from .base import (
     Method,
     NO_SUCH_SUBOBJ,
     readonly_setter,
+    ValueMutationNew,
     VariableTracker,
 )
 from .constant import ConstantVariable
@@ -2224,7 +2225,32 @@ class StringFormatVariable(VariableTracker):
             except (ValueError, TypeError, IndexError, KeyError, AttributeError) as e:
                 raise_observed_exception(type(e), tx, args=list(e.args))
             return variables.ConstantVariable.create(result)
-        return cls(format_string, list(sym_args), dict(sym_kwargs))
+        return cls(
+            format_string,
+            [cls._snapshot(v) for v in sym_args],
+            {k: cls._snapshot(v) for k, v in sym_kwargs.items()},
+        )
+
+    @classmethod
+    def _snapshot(cls, arg: VariableTracker) -> VariableTracker:
+        # format() only runs after the graph, once side effects have been
+        # applied, so a container loaded from its source there would show its
+        # contents at the end of the frame. Copy lists, tuples and dicts so they
+        # are rebuilt with the contents they have now.
+        arg = arg.unwrap()
+        if istype(arg, (variables.ListVariable, variables.TupleVariable)):
+            return arg.clone(
+                items=[cls._snapshot(x) for x in arg.items],
+                source=None,
+                mutation_type=ValueMutationNew() if arg.is_mutable() else None,
+            )
+        if istype(arg, variables.ConstDictVariable):
+            return arg.clone(
+                items={k: cls._snapshot(v) for k, v in arg.items.items()},
+                source=None,
+                mutation_type=ValueMutationNew(),
+            )
+        return arg
 
     def __init__(
         self,

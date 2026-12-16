@@ -593,6 +593,36 @@ class FStringMutationTests(TestCase):
 
         self._check(fn, torch.randn(3), Obj([1, 2]))
 
+    def test_fstring_deferred_dict_sees_earlier_mutation(self):
+        import torch
+
+        def fn(x, data):
+            data["t"] = x * 2
+            return x + 1, f"{data}"
+
+        self._check(fn, torch.randn(3), {"a": 1})
+
+    def test_fstring_deferred_list_sees_earlier_mutation(self):
+        import torch
+
+        def fn(x, nums):
+            nums.pop(0)
+            return x + 1, f"{nums}"
+
+        self._check(fn, torch.randn(3), [1, torch.ones(2), 2])
+
+    def test_fstring_deferred_container_ignores_later_mutation(self):
+        import torch
+
+        def fn(x, data):
+            data["l"].append(x * 2)
+            s = f"{data}"
+            data["l"].append(7)
+            data["u"] = 3
+            return x + 1, s
+
+        self._check(fn, torch.randn(3), {"l": [torch.ones(2)]})
+
     @torch._dynamo.config.patch(nested_graph_breaks=False)
     @parametrize(
         "format_kind",
