@@ -2870,8 +2870,11 @@ class OutputGraph(OutputGraphCommon):
         # codegen cells before we apply side effects
         self.codegen_cells(tx, cg)
 
+        # Set the attributes of new objects that define __hash__ before the
+        # stack is restored: rebuilding a set or dict that holds one hashes it.
+        self.side_effects.codegen_update_mutated(cg, log_side_effects, early=True)
         cg.restore_stack(stack_values, value_from_source=not tx.export)
-        self.side_effects.codegen_update_mutated(cg, log_side_effects)
+        self.side_effects.codegen_update_mutated(cg, log_side_effects, early=False)
 
     def cleanup_graph(self) -> None:
         """

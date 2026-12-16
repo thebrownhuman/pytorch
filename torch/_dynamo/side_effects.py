@@ -211,6 +211,9 @@ class SideEffects:
         self.keepalive = keepalive or []
         self.save_for_backward = save_for_backward or []
         self.tensor_hooks = tensor_hooks or {}
+        # Messages of the early codegen_update_mutated call, emitted together
+        # with the rest.
+        self._early_side_effect_messages: list[str] = []
         # Track Compiled Autograd final callbacks that must be called at the end of Compiled Autograd backward graph.
         # Only applicable if this graph is created from Dynamo tracing in Compiled Autograd.
         self.ca_final_callbacks_var: ListVariable | None = None
@@ -1457,9 +1460,34 @@ class SideEffects:
             ),
         )
 
+    def needs_early_attr_replay(self, var: VariableTracker) -> bool:
+        """Whether ``var`` is a new object whose class defines ``__hash__``.
+
+        Rebuilding a set or dict that holds such an object hashes it, so its
+        attributes have to be set before the stack is restored.
+        """
+        if not (
+            type(var) is variables.UserDefinedObjectVariable
+            and isinstance(var.mutation_type, AttributeMutationNew)
+            and var in self.store_attr_mutations
+        ):
+            return False
+        hash_fn = getattr(var.python_type(), "__hash__", None)
+        return hash_fn is not None and hash_fn is not object.__hash__
+
     def codegen_update_mutated(
-        self, cg: PyCodegen, log_side_effects: bool = False
+        self,
+        cg: PyCodegen,
+        log_side_effects: bool = False,
+        *,
+        early: bool | None = None,
     ) -> None:
+        """Replay the side effects.
+
+        ``early=True`` only replays the attributes of the objects selected by
+        ``needs_early_attr_replay`` and ``early=False`` replays everything else;
+        ``None`` replays everything at once.
+        """
         side_effect_messages: list[str] = []
 
         # NOTE: should only be called once per VT - only if a side effect actually gets codegen'd!
@@ -1470,6 +1498,8 @@ class SideEffects:
 
         suffixes: list[list[Instruction]] = []
         for var in self._get_modified_vars():
+            if early is not None and self.needs_early_attr_replay(var) != early:
+                continue
             # When replay_side_effects=False, only update variables with TempLocalSource
             if not config.replay_side_effects and not isinstance(
                 var.source, TempLocalSource
@@ -1493,6 +1523,14 @@ class SideEffects:
             cg.extend_output(suffix)
 
         # Send batched structured trace for all side effects in this compilation
+        if early:
+            self._early_side_effect_messages = side_effect_messages
+            return
+        side_effect_messages = [
+            *self._early_side_effect_messages,
+            *side_effect_messages,
+        ]
+        self._early_side_effect_messages = []
         if log_side_effects and side_effect_messages:
             self._emit_side_effect_messages(side_effect_messages)
 

@@ -1768,6 +1768,36 @@ class ReconstructTest(torch._dynamo.test_case.TestCase):
         torch.compile(fn, backend="eager", fullgraph=True)(torch.randn(3), obj, holder)
         self.assertIs(holder.obj, obj)
 
+    @parametrize("kind", ["set", "frozenset", "dict"])
+    @parametrize("graph_break", [False, True])
+    def test_new_object_with_hash_in_container(self, kind, graph_break):
+        # Rebuilding the container hashes the new objects, so their attributes
+        # must be set before it is built.
+        class Box:
+            def __init__(self, value):
+                self.value = value
+
+            def __hash__(self):
+                return hash(self.value)
+
+            def __eq__(self, other):
+                return isinstance(other, Box) and self.value == other.value
+
+        def fn(x):
+            if kind == "set":
+                c = {Box(0), Box(1)}
+            elif kind == "frozenset":
+                c = frozenset({Box(0), Box(1)})
+            else:
+                c = {Box(0): "a", Box(1): "b"}
+            if graph_break:
+                torch._dynamo.graph_break()
+            return x + 1, c
+
+        _, res = torch.compile(fn, backend="eager")(torch.randn(3))
+        self.assertEqual(sorted(b.value for b in res), [0, 1])
+        self.assertIn(Box(1), res)
+
 
 class ReconstructTestCUDA(torch._dynamo.test_case.TestCase):
     hw_classification = HardwareClassification.CUDA
