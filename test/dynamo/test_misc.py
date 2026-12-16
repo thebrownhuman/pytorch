@@ -9881,6 +9881,45 @@ not ___dict_contains('cccccccc', G['sys'].modules)""",
         result = f(torch.ones(6), 3)
         self.assertEqual(result, 3)
 
+    def test_min_max_symint_and_float_keep_winner_type(self):
+        # https://github.com/pytorch/pytorch/issues/209559
+        # max/min of an int and a float return whichever argument wins,
+        # unchanged, so an int that wins stays an int.
+        def f(x, a, b):
+            return (
+                x + 1,
+                max(a / 2, b),
+                min(b, a * 1.0),
+                max(b, 0.5),
+                max(2.0, b),
+                min(2.0, b),
+            )
+
+        cnt = torch._dynamo.testing.CompileCounter()
+        opt_f = torch.compile(f, backend=cnt)
+        x = torch.zeros(1)
+        # The third call onwards runs with a and b dynamic. (2, 2) has ties.
+        for a, b in [(9, 5), (8, 7), (2, 3), (4, 2), (10, 1), (2, 2)]:
+            expected = f(x, a, b)[1:]
+            got = opt_f(x, a, b)[1:]
+            self.assertEqual(got, expected)
+            self.assertEqual(
+                [type(v) for v in got], [type(v) for v in expected], (a, b)
+            )
+
+    @torch._dynamo.config.patch(capture_scalar_outputs=True)
+    def test_min_max_unbacked_symint_and_float(self):
+        # The winner can't be picked by guarding on an unbacked SymInt, so
+        # this falls back to sym_max/sym_min instead of raising.
+        def f(x, y):
+            n = x.sum().item()
+            return y * max(n, 0.5), y * min(n, 0.5), y * max(2.5, n)
+
+        opt_f = torch.compile(f, backend="eager", fullgraph=True)
+        y = torch.ones(2)
+        for x in [torch.tensor([3]), torch.tensor([0]), torch.tensor([2])]:
+            self.assertEqual(opt_f(x, y), f(x, y))
+
     def test_onnx_shape_as_tensor(self):
         @torch.compile(backend="eager", fullgraph=True)
         def f(x):

@@ -38,6 +38,7 @@ from typing import Any, NoReturn, TYPE_CHECKING
 
 import torch
 from torch._subclasses.fake_tensor import _FakeTensorMeta, FakeTensor, is_fake_tensor
+from torch.fx.experimental.symbolic_shapes import has_free_unbacked_symbols
 from torch.overrides import BaseTorchFunctionMode
 from torch.utils._python_dispatch import is_traceable_wrapper_subclass
 
@@ -2390,6 +2391,23 @@ class BuiltinVariable(TypeVariable):
             else:
                 return result
         elif isinstance(a, SymNodeVariable) or isinstance(b, SymNodeVariable):
+            if issubclass(a.python_type(), float) != issubclass(
+                b.python_type(), float
+            ) and not any(
+                isinstance(x, SymNodeVariable) and has_free_unbacked_symbols(x.sym_num)
+                for x in (a, b)
+            ):
+                # torch.sym_max/sym_min turn an int and a float into a float, but
+                # Python's max/min return the winning argument unchanged. Pick
+                # the winner as CPython does: the first argument, unless the
+                # second is strictly larger (max) or smaller (min). This guards
+                # on the comparison, so unbacked symbols, which can't be guarded
+                # on, keep the sym_max/sym_min path below.
+                op = operator.gt if self.fn is max else operator.lt
+                b_wins = BuiltinVariable(op).call_function(tx, [b, a], {})
+                if isinstance(b_wins, SymNodeVariable):
+                    return b if b_wins.evaluate_expr(tx.output) else a
+                return b if b_wins.as_python_constant() else a
             py_fn = torch.sym_max if self.fn is max else torch.sym_min
             proxy = tx.output.create_proxy(
                 "call_function", py_fn, *proxy_args_kwargs([a, b], {})
