@@ -343,7 +343,11 @@ def register_dataclass(
                 f"initialize {cls}, as it is not a dataclass."
             )
     elif field_names is None:
-        field_names = [f.name for f in dataclasses.fields(cls) if f.init]
+        field_names = [
+            f.name
+            for f in dataclasses.fields(cls)
+            if f.init and f.name not in drop_field_names
+        ]
     else:
         dataclass_init_fields = {f.name for f in dataclasses.fields(cls) if f.init}
         dataclass_init_fields.difference_update(drop_field_names)

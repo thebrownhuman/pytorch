@@ -1428,6 +1428,16 @@ if cxx_pytree.tree_leaves(foo) != [foo]:
         self.assertEqual(new_data.c, None)
         python_pytree._deregister_pytree_node(Data)
 
+        python_pytree.register_dataclass(Data, drop_field_names=["b", "c"])
+        old_data = Data(torch.tensor(3), "b", "c")
+        leaves, _ = python_pytree.tree_flatten(old_data)
+        self.assertEqual(leaves, [torch.tensor(3)])
+        new_data = python_pytree.tree_map(lambda x: x, old_data)
+        self.assertEqual(new_data.a, torch.tensor(3))
+        self.assertEqual(new_data.b, "moo")
+        self.assertEqual(new_data.c, None)
+        python_pytree._deregister_pytree_node(Data)
+
     def test_register_dataclass_class(self):
         class CustomClass:
             def __init__(self, x, y):
